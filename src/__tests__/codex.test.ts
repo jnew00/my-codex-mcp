@@ -1,0 +1,214 @@
+import { describe, it, expect } from "vitest";
+import { parseCodexOutput, buildPrompt, buildCodexArgs } from "../codex.js";
+
+describe("parseCodexOutput", () => {
+  it("should parse successful response", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Hello world"}}
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":10}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("Hello world");
+    expect(result.error).toBeNull();
+    expect(result.threadId).toBe("abc-123");
+    expect(result.events).toHaveLength(4);
+  });
+
+  it("should parse error response", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"turn.started"}
+{"type":"error","message":"Model not found"}
+{"type":"turn.failed","error":{"message":"Model not found"}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBeNull();
+    expect(result.error).toBe("Model not found");
+    expect(result.threadId).toBe("abc-123");
+  });
+
+  it("should handle turn.failed without prior error event", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"turn.started"}
+{"type":"turn.failed","error":{"message":"Connection timeout"}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBeNull();
+    expect(result.error).toBe("Connection timeout");
+  });
+
+  it("should handle empty response", () => {
+    const output = "";
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBeNull();
+    expect(result.error).toBeNull();
+    expect(result.events).toHaveLength(0);
+  });
+
+  it("should skip non-JSON lines", () => {
+    const output = `Some random text
+{"type":"thread.started","thread_id":"abc-123"}
+More random text
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Result"}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("Result");
+    expect(result.events).toHaveLength(2);
+  });
+
+  it("should handle response with empty text", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":""}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("");
+    expect(result.error).toBeNull();
+  });
+
+  it("should handle multiple item.completed events (use last)", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"First"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Second"}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("Second");
+  });
+
+  it("should ignore non-agent_message items", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"item.completed","item":{"id":"item_0","type":"tool_call","text":"ignored"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Actual response"}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("Actual response");
+  });
+
+  it("should handle malformed JSON gracefully", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{invalid json here}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"OK"}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("OK");
+    expect(result.events).toHaveLength(2);
+  });
+
+  it("should extract usage stats", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"item.completed","item":{"type":"agent_message","text":"Hi"}}
+{"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":200,"output_tokens":50}}`;
+
+    const result = parseCodexOutput(output);
+    const turnCompleted = result.events.find((e) => e.type === "turn.completed");
+
+    expect(turnCompleted?.usage?.input_tokens).toBe(500);
+    expect(turnCompleted?.usage?.cached_input_tokens).toBe(200);
+    expect(turnCompleted?.usage?.output_tokens).toBe(50);
+  });
+});
+
+describe("buildPrompt", () => {
+  it("should build prompt with only prompt text", () => {
+    const result = buildPrompt("Review this code");
+
+    expect(result).toBe("Review this code");
+  });
+
+  it("should build prompt with code", () => {
+    const result = buildPrompt("Review this code", "const x = 1;");
+
+    expect(result).toBe(`Review this code
+
+\`\`\`
+const x = 1;
+\`\`\``);
+  });
+
+  it("should build prompt with context", () => {
+    const result = buildPrompt("Review this code", undefined, "This is a React app");
+
+    expect(result).toBe(`This is a React app
+
+Review this code`);
+  });
+
+  it("should build prompt with all components", () => {
+    const result = buildPrompt(
+      "Review for security issues",
+      "const password = '123';",
+      "Node.js backend"
+    );
+
+    expect(result).toBe(`Node.js backend
+
+Review for security issues
+
+\`\`\`
+const password = '123';
+\`\`\``);
+  });
+
+  it("should handle multi-line code", () => {
+    const code = `function add(a, b) {
+  return a + b;
+}`;
+    const result = buildPrompt("Explain", code);
+
+    expect(result).toContain("```\nfunction add(a, b) {");
+    expect(result).toContain("}\n```");
+  });
+
+  it("should handle code with multiple files", () => {
+    const code = `// file: src/a.ts
+export const a = 1;
+
+// file: src/b.ts
+import { a } from './a';`;
+    const result = buildPrompt("Review", code);
+
+    expect(result).toContain("// file: src/a.ts");
+    expect(result).toContain("// file: src/b.ts");
+  });
+});
+
+describe("buildCodexArgs", () => {
+  it("should build args without model", () => {
+    const args = buildCodexArgs();
+
+    expect(args).toEqual(["exec", "--json", "--skip-git-repo-check", "-"]);
+  });
+
+  it("should build args with model", () => {
+    const args = buildCodexArgs("gpt-4o");
+
+    expect(args).toEqual(["exec", "--json", "--skip-git-repo-check", "-m", "gpt-4o", "-"]);
+  });
+
+  it("should always include --json flag", () => {
+    const args = buildCodexArgs();
+
+    expect(args).toContain("--json");
+  });
+
+  it("should always include --skip-git-repo-check flag", () => {
+    const args = buildCodexArgs();
+
+    expect(args).toContain("--skip-git-repo-check");
+  });
+
+  it("should always end with stdin flag", () => {
+    const args = buildCodexArgs("some-model");
+
+    expect(args[args.length - 1]).toBe("-");
+  });
+});
