@@ -109,7 +109,7 @@ export interface CodexOptions {
  * Run Codex CLI with the given prompt
  */
 export async function runCodex(prompt: string, options: CodexOptions = {}): Promise<string> {
-  const { model, timeout = 5 * 60 * 1000 } = options;
+  const { model, timeout = 10 * 60 * 1000 } = options;
 
   return new Promise((resolve, reject) => {
     const args = buildCodexArgs(model);
