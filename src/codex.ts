@@ -133,7 +133,7 @@ export async function runCodex(prompt: string, options: CodexOptions = {}): Prom
 
     const timeoutId = setTimeout(() => {
       proc.kill();
-      reject(new Error("Codex timed out after 5 minutes"));
+      reject(new Error("Codex timed out after 10 minutes"));
     }, timeout);
 
     proc.on("close", (code) => {
