@@ -50,6 +50,8 @@ export function parseCodexOutput(stdout: string): ParsedResponse {
         responseText = event.item.text || "";
       }
 
+      // Codex also emits "error" for transient stream retries that later
+      // recover, so it only counts as a failure when no answer arrives.
       if (event.type === "error") {
         errorMessage = event.message || "Unknown error";
       }
@@ -60,6 +62,11 @@ export function parseCodexOutput(stdout: string): ParsedResponse {
     } catch {
       // Skip non-JSON lines
     }
+  }
+
+  const failed = events.some((e) => e.type === "turn.failed");
+  if (responseText !== null && !failed) {
+    errorMessage = null;
   }
 
   return { text: responseText, error: errorMessage, threadId, events };
@@ -88,36 +95,70 @@ export function buildPrompt(prompt: string, code?: string, context?: string): st
   return parts.join("\n");
 }
 
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
+
+export type ReviewTarget =
+  | { kind: "uncommitted" }
+  | { kind: "base"; branch: string }
+  | { kind: "commit"; sha: string }
+  // Free-form review prompt; Codex won't combine one with the presets above
+  | { kind: "custom" };
+
+export interface CodexArgsOptions {
+  model?: string;
+  reasoningEffort?: ReasoningEffort;
+  /** Use Codex's built-in review mode instead of a free-form prompt */
+  review?: ReviewTarget;
+}
+
 /**
- * Build the command args for codex exec
+ * Build the command args for codex exec (or codex exec review)
  */
-export function buildCodexArgs(model?: string): string[] {
-  const args = ["exec", "--json", "--skip-git-repo-check"];
-  if (model) {
-    args.push("-m", model);
+export function buildCodexArgs(options: CodexArgsOptions = {}, readStdin = true): string[] {
+  const { model, reasoningEffort, review } = options;
+  const args = ["exec"];
+
+  if (review) {
+    args.push("review");
+    if (review.kind === "uncommitted") args.push("--uncommitted");
+    if (review.kind === "base") args.push(`--base=${review.branch}`);
+    if (review.kind === "commit") args.push(`--commit=${review.sha}`);
   }
-  args.push("-");
+
+  // Reviewers never need to write; pin read-only regardless of config.toml.
+  args.push("--json", "--skip-git-repo-check", "--ephemeral", "-c", 'sandbox_mode="read-only"');
+
+  if (model) {
+    args.push(`--model=${model}`);
+  }
+  if (reasoningEffort) {
+    args.push("-c", `model_reasoning_effort="${reasoningEffort}"`);
+  }
+
+  if (readStdin) {
+    args.push("-");
+  }
   return args;
 }
 
-export interface CodexOptions {
-  model?: string;
+export interface CodexOptions extends CodexArgsOptions {
   timeout?: number;
+  cwd?: string;
 }
 
 /**
  * Run Codex CLI with the given prompt
  */
 export async function runCodex(prompt: string, options: CodexOptions = {}): Promise<string> {
-  const { model, timeout = 10 * 60 * 1000 } = options;
+  const { timeout = 20 * 60 * 1000, cwd, ...argOptions } = options;
 
   return new Promise((resolve, reject) => {
-    const args = buildCodexArgs(model);
+    const args = buildCodexArgs(argOptions, prompt.length > 0);
 
     const proc = spawn("codex", args, {
+      cwd,
       env: { ...process.env },
       stdio: ["pipe", "pipe", "pipe"],
-      shell: true,
     });
 
     let stdout = "";
@@ -131,13 +172,21 @@ export async function runCodex(prompt: string, options: CodexOptions = {}): Prom
       stderr += data.toString();
     });
 
+    let killTimeoutId: NodeJS.Timeout | undefined;
+
     const timeoutId = setTimeout(() => {
-      proc.kill();
-      reject(new Error("Codex timed out after 10 minutes"));
+      proc.kill("SIGTERM");
+      killTimeoutId = setTimeout(() => proc.kill("SIGKILL"), 5000);
+      reject(new Error(`Codex timed out after ${Math.round(timeout / 1000)}s`));
     }, timeout);
 
-    proc.on("close", (code) => {
+    const clearTimers = () => {
       clearTimeout(timeoutId);
+      if (killTimeoutId) clearTimeout(killTimeoutId);
+    };
+
+    proc.on("close", (code) => {
+      clearTimers();
 
       const parsed = parseCodexOutput(stdout);
 
@@ -160,11 +209,15 @@ export async function runCodex(prompt: string, options: CodexOptions = {}): Prom
     });
 
     proc.on("error", (err) => {
-      clearTimeout(timeoutId);
+      clearTimers();
       reject(new Error(`Failed to spawn Codex CLI: ${err.message}. Install with: npm install -g @openai/codex`));
     });
 
-    proc.stdin.write(prompt);
+    // Codex can exit before draining stdin; without this the EPIPE is unhandled
+    // and takes the whole MCP server down.
+    proc.stdin.on("error", () => {});
+
+    if (prompt) proc.stdin.write(prompt);
     proc.stdin.end();
   });
 }

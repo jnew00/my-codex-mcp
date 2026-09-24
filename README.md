@@ -19,16 +19,9 @@ npm install
 npm run build
 ```
 
-Then add to your Claude Code config (`~/.claude/claude_desktop_config.json`):
-```json
-{
-  "mcpServers": {
-    "codex": {
-      "command": "node",
-      "args": ["/path/to/my-codex-mcp/dist/index.js"]
-    }
-  }
-}
+Then register it with Claude Code:
+```bash
+claude mcp add --scope user codex -- node /path/to/my-codex-mcp/dist/index.js
 ```
 
 ### Option 2: npx (after publishing to npm)
@@ -43,27 +36,46 @@ Then add to your Claude Code config (`~/.claude/claude_desktop_config.json`):
 }
 ```
 
-## Tool
+## Tools
+
+Codex runs with `--ephemeral` and a read-only sandbox, whatever `~/.codex/config.toml` says. It can read the repo in its working directory, so it can open files itself; it can't run anything that writes, including most test runners. Calls time out after 20 minutes.
 
 ### `codex`
 
 Send a prompt to Codex CLI.
 
-**Parameters:**
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `prompt` | string | Yes | Instructions for Codex |
 | `code` | string | No | Code to analyze |
-| `model` | string | No | Model to use |
 | `context` | string | No | Additional context |
+| `model` | string | No | Model to use (defaults to config) |
+| `reasoning_effort` | `low` \| `medium` \| `high` \| `xhigh` | No | Defaults to `high` |
+| `cwd` | string | No | Directory Codex runs in |
 
-**Example:**
 ```json
 {
-  "prompt": "Review this code for security issues",
-  "code": "function login(user) { db.query(`SELECT * FROM users WHERE name='${user}'`); }",
+  "prompt": "Review src/auth.ts for security issues",
   "context": "Node.js backend, security-critical"
 }
+```
+
+### `codex_review`
+
+Runs Codex's built-in review mode (`codex exec review`).
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `target` | `uncommitted` \| `base` \| `commit` \| `custom` | Yes | What to review |
+| `base` | string | For `base` | Branch to diff against |
+| `commit` | string | For `commit` | Commit SHA |
+| `instructions` | string | For `custom` | Review prompt. Codex rejects it with the other targets |
+| `model` | string | No | Model to use |
+| `reasoning_effort` | `low` \| `medium` \| `high` \| `xhigh` | No | Defaults to `high` |
+| `cwd` | string | No | Repo to review (defaults to the server's working directory) |
+
+```json
+{ "target": "base", "base": "main" }
 ```
 
 ## Development

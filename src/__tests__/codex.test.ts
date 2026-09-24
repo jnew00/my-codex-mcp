@@ -103,6 +103,18 @@ More random text
     expect(result.events).toHaveLength(2);
   });
 
+  it("should ignore transient error events when a response arrives", () => {
+    const output = `{"type":"thread.started","thread_id":"abc-123"}
+{"type":"error","message":"Reconnecting... 1/5"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Done"}}
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":10}}`;
+
+    const result = parseCodexOutput(output);
+
+    expect(result.text).toBe("Done");
+    expect(result.error).toBeNull();
+  });
+
   it("should extract usage stats", () => {
     const output = `{"type":"thread.started","thread_id":"abc-123"}
 {"type":"item.completed","item":{"type":"agent_message","text":"Hi"}}
@@ -182,33 +194,28 @@ import { a } from './a';`;
 });
 
 describe("buildCodexArgs", () => {
+  const base = ["--json", "--skip-git-repo-check", "--ephemeral", "-c", 'sandbox_mode="read-only"'];
+
   it("should build args without model", () => {
-    const args = buildCodexArgs();
-
-    expect(args).toEqual(["exec", "--json", "--skip-git-repo-check", "-"]);
+    expect(buildCodexArgs()).toEqual(["exec", ...base, "-"]);
   });
 
-  it("should build args with model", () => {
-    const args = buildCodexArgs("gpt-4o");
+  it("should build args with model and reasoning effort", () => {
+    const args = buildCodexArgs({ model: "gpt-5.5", reasoningEffort: "high" });
 
-    expect(args).toEqual(["exec", "--json", "--skip-git-repo-check", "-m", "gpt-4o", "-"]);
-  });
-
-  it("should always include --json flag", () => {
-    const args = buildCodexArgs();
-
-    expect(args).toContain("--json");
-  });
-
-  it("should always include --skip-git-repo-check flag", () => {
-    const args = buildCodexArgs();
-
-    expect(args).toContain("--skip-git-repo-check");
+    expect(args).toEqual(["exec", ...base, "--model=gpt-5.5", "-c", 'model_reasoning_effort="high"', "-"]);
   });
 
   it("should always end with stdin flag", () => {
-    const args = buildCodexArgs("some-model");
+    const args = buildCodexArgs({ model: "some-model" });
 
     expect(args[args.length - 1]).toBe("-");
+  });
+
+  it("should build review args for each target", () => {
+    expect(buildCodexArgs({ review: { kind: "uncommitted" } }, false)).toEqual(["exec", "review", "--uncommitted", ...base]);
+    expect(buildCodexArgs({ review: { kind: "base", branch: "main" } }, false)).toEqual(["exec", "review", "--base=main", ...base]);
+    expect(buildCodexArgs({ review: { kind: "commit", sha: "abc1234" } }, false)).toEqual(["exec", "review", "--commit=abc1234", ...base]);
+    expect(buildCodexArgs({ review: { kind: "custom" } })).toEqual(["exec", "review", ...base, "-"]);
   });
 });
