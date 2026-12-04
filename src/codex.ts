@@ -1,4 +1,7 @@
-import { spawn } from "child_process";
+import { execFile, spawn } from "child_process";
+import { readFile } from "fs/promises";
+import { homedir } from "os";
+import { join } from "path";
 
 export interface CodexEvent {
   type: string;
@@ -89,7 +92,60 @@ export function buildPrompt(prompt: string, code?: string, context?: string): st
   return parts.join("\n");
 }
 
-export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
+export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+export interface ModelInfo {
+  slug: string;
+  description: string;
+  efforts: string[];
+}
+
+/** Models Codex lists for selection (`visibility: "list"`), best first. */
+export function parseModelCatalog(json: string): ModelInfo[] {
+  try {
+    const data = JSON.parse(json);
+    const models: any[] = Array.isArray(data) ? data : (data.models ?? []);
+    return models
+      .filter((m) => m?.visibility === "list" && typeof m.slug === "string")
+      .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999))
+      .map((m) => ({
+        slug: m.slug,
+        description: m.description ?? "",
+        efforts: (m.supported_reasoning_levels ?? []).map((l: { effort: string }) => l.effort),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/** The catalog from `codex debug models`; empty if Codex can't be run. */
+export function loadModelCatalog(): Promise<ModelInfo[]> {
+  return new Promise((resolve) => {
+    execFile("codex", ["debug", "models"], { maxBuffer: 64 * 1024 * 1024, timeout: 15_000 }, (err, stdout) =>
+      resolve(err ? [] : parseModelCatalog(stdout))
+    );
+  });
+}
+
+/** The top-level `model` key of a Codex config.toml (not one inside a table such as a profile). */
+export function parseConfiguredModel(toml: string): string | undefined {
+  const topLevel = toml.split(/^\s*\[/m)[0];
+  return topLevel.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
+}
+
+/**
+ * The default model from ~/.codex/config.toml. Codex runs with --ignore-user-config, so the
+ * server reads this itself to keep the user's default.
+ */
+export async function configuredModel(): Promise<string | undefined> {
+  const codexHome = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  try {
+    return parseConfiguredModel(await readFile(join(codexHome, "config.toml"), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
 
 export type ReviewTarget =
   | { kind: "uncommitted" }
@@ -116,8 +172,18 @@ export function buildCodexArgs(options: CodexArgsOptions = {}, readStdin = true)
     if (review.kind === "commit") args.push(`--commit=${review.sha}`);
   }
 
-  // Reviewers never need to write; pin read-only regardless of config.toml.
-  args.push("--json", "--skip-git-repo-check", "--ephemeral", "-c", 'sandbox_mode="read-only"');
+  // Reviewers never need to write; pin read-only regardless of config.toml. The sandbox doesn't
+  // cover MCP servers or ChatGPT apps, so skip the user config (its servers and plugins) and apps.
+  args.push(
+    "--json",
+    "--skip-git-repo-check",
+    "--ephemeral",
+    "-c",
+    'sandbox_mode="read-only"',
+    "--ignore-user-config",
+    "-c",
+    "features.apps=false"
+  );
 
   if (model) {
     args.push(`--model=${model}`);
@@ -135,12 +201,19 @@ export function buildCodexArgs(options: CodexArgsOptions = {}, readStdin = true)
 export interface CodexOptions extends CodexArgsOptions {
   timeout?: number;
   cwd?: string;
+  /** Aborting kills the Codex process (the MCP client cancelled the call). */
+  signal?: AbortSignal;
 }
 
 export async function runCodex(prompt: string, options: CodexOptions = {}): Promise<string> {
-  const { timeout = 20 * 60 * 1000, cwd, ...argOptions } = options;
+  const { timeout = 20 * 60 * 1000, cwd, signal, ...argOptions } = options;
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Codex call cancelled"));
+      return;
+    }
+
     const args = buildCodexArgs(argOptions, prompt.length > 0);
 
     const proc = spawn("codex", args, {
@@ -162,15 +235,24 @@ export async function runCodex(prompt: string, options: CodexOptions = {}): Prom
 
     let killTimeoutId: NodeJS.Timeout | undefined;
 
-    const timeoutId = setTimeout(() => {
+    const stop = (reason: string) => {
       proc.kill("SIGTERM");
       killTimeoutId = setTimeout(() => proc.kill("SIGKILL"), 5000);
-      reject(new Error(`Codex timed out after ${Math.round(timeout / 1000)}s`));
-    }, timeout);
+      reject(new Error(reason));
+    };
+
+    const timeoutId = setTimeout(() => stop(`Codex timed out after ${Math.round(timeout / 1000)}s`), timeout);
+
+    const onAbort = () => {
+      clearTimeout(timeoutId);
+      stop("Codex call cancelled");
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     const clearTimers = () => {
       clearTimeout(timeoutId);
       if (killTimeoutId) clearTimeout(killTimeoutId);
+      signal?.removeEventListener("abort", onAbort);
     };
 
     proc.on("close", (code) => {

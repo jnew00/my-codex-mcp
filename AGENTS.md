@@ -16,6 +16,15 @@
   as a flag. New argv inputs get the same treatment.
 - `buildCodexArgs` pins `--ephemeral` and `sandbox_mode="read-only"` regardless of
   `~/.codex/config.toml`. Don't make either configurable.
+- It also passes `--ignore-user-config` and `-c features.apps=false`: the sandbox doesn't
+  cover MCP servers or ChatGPT apps, and without these Codex can call the user's servers,
+  plugins and connectors. Per-server `-c mcp_servers.<name>.enabled=false` doesn't work for
+  plugin-provided servers (Codex fails with "invalid transport"). Since the user config is
+  skipped, `respond` reads the default `model` from `config.toml` (`configuredModel`).
+- The model enum and its descriptions come from `codex debug models` at startup
+  (`loadModelCatalog`); if that fails, `model` falls back to a `safeArg` string.
+- Tool handlers pass the SDK's `signal` to `runCodex`, which kills Codex on abort. Without
+  it a cancelled call keeps running, and spending quota, until the 20-minute timeout.
 - `parseCodexOutput` keys on Codex's JSONL events (`thread.started`, `item.completed` with
   `agent_message`, `turn.failed`, `error`). An `error` event is a transient retry unless no
   answer arrives; treating it as fatal breaks reviews that recovered.

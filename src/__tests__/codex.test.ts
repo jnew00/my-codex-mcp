@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { parseCodexOutput, buildPrompt, buildCodexArgs } from "../codex.js";
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { parseCodexOutput, buildPrompt, buildCodexArgs, parseModelCatalog, parseConfiguredModel, runCodex } from "../codex.js";
 
 describe("parseCodexOutput", () => {
   it("should parse successful response", () => {
@@ -194,7 +197,16 @@ import { a } from './a';`;
 });
 
 describe("buildCodexArgs", () => {
-  const base = ["--json", "--skip-git-repo-check", "--ephemeral", "-c", 'sandbox_mode="read-only"'];
+  const base = [
+    "--json",
+    "--skip-git-repo-check",
+    "--ephemeral",
+    "-c",
+    'sandbox_mode="read-only"',
+    "--ignore-user-config",
+    "-c",
+    "features.apps=false",
+  ];
 
   it("should build args without model", () => {
     expect(buildCodexArgs()).toEqual(["exec", ...base, "-"]);
@@ -217,5 +229,58 @@ describe("buildCodexArgs", () => {
     expect(buildCodexArgs({ review: { kind: "base", branch: "main" } }, false)).toEqual(["exec", "review", "--base=main", ...base]);
     expect(buildCodexArgs({ review: { kind: "commit", sha: "abc1234" } }, false)).toEqual(["exec", "review", "--commit=abc1234", ...base]);
     expect(buildCodexArgs({ review: { kind: "custom" } })).toEqual(["exec", "review", ...base, "-"]);
+  });
+});
+
+describe("parseModelCatalog", () => {
+  it("keeps listed models, best first, with their efforts", () => {
+    const json = JSON.stringify({
+      models: [
+        { slug: "b", visibility: "list", priority: 2, description: "B", supported_reasoning_levels: [{ effort: "low" }] },
+        { slug: "hidden", visibility: "hide", priority: 0, supported_reasoning_levels: [] },
+        { slug: "a", visibility: "list", priority: 1, description: "A", supported_reasoning_levels: [{ effort: "low" }, { effort: "ultra" }] },
+      ],
+    });
+
+    expect(parseModelCatalog(json)).toEqual([
+      { slug: "a", description: "A", efforts: ["low", "ultra"] },
+      { slug: "b", description: "B", efforts: ["low"] },
+    ]);
+  });
+
+  it("returns nothing for output it can't parse", () => {
+    expect(parseModelCatalog("not json")).toEqual([]);
+  });
+});
+
+describe("parseConfiguredModel", () => {
+  it("reads the top-level model, not one inside a table", () => {
+    const toml = 'personality = "x"\nmodel = "gpt-a"\n\n[profiles.fast]\nmodel = "gpt-b"\n';
+    expect(parseConfiguredModel(toml)).toBe("gpt-a");
+    expect(parseConfiguredModel('[profiles.fast]\nmodel = "gpt-b"\n')).toBeUndefined();
+  });
+});
+
+describe("runCodex cancellation", () => {
+  it("kills Codex when the call is aborted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fake-codex-"));
+    const marker = join(dir, "terminated");
+    writeFileSync(join(dir, "codex"), `#!/bin/sh\ntrap 'touch "${marker}"; exit 143' TERM\nsleep 30 &\nwait\n`);
+    chmodSync(join(dir, "codex"), 0o755);
+
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${dir}:${originalPath}`;
+    try {
+      const controller = new AbortController();
+      const call = runCodex("hello", { signal: controller.signal });
+      await new Promise((r) => setTimeout(r, 200));
+      controller.abort();
+
+      await expect(call).rejects.toThrow("cancelled");
+      await new Promise((r) => setTimeout(r, 200));
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      process.env.PATH = originalPath;
+    }
   });
 });
