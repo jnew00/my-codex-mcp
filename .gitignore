@@ -2,3 +2,12 @@ node_modules/
 dist/
 *.log
 .DS_Store
+.env
+.env.*
+.beans/
+
+# Internal docs (kept local by repo-tidy)
+docs/designs/
+
+# Archify diagram output (local, regenerated on demand)
+.archify/

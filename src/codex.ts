@@ -26,9 +26,6 @@ export interface ParsedResponse {
   events: CodexEvent[];
 }
 
-/**
- * Parse JSONL output from Codex CLI
- */
 export function parseCodexOutput(stdout: string): ParsedResponse {
   const lines = stdout.trim().split("\n");
   const events: CodexEvent[] = [];
@@ -72,9 +69,6 @@ export function parseCodexOutput(stdout: string): ParsedResponse {
   return { text: responseText, error: errorMessage, threadId, events };
 }
 
-/**
- * Build the prompt string from components
- */
 export function buildPrompt(prompt: string, code?: string, context?: string): string {
   const parts: string[] = [];
 
@@ -111,9 +105,6 @@ export interface CodexArgsOptions {
   review?: ReviewTarget;
 }
 
-/**
- * Build the command args for codex exec (or codex exec review)
- */
 export function buildCodexArgs(options: CodexArgsOptions = {}, readStdin = true): string[] {
   const { model, reasoningEffort, review } = options;
   const args = ["exec"];
@@ -146,9 +137,6 @@ export interface CodexOptions extends CodexArgsOptions {
   cwd?: string;
 }
 
-/**
- * Run Codex CLI with the given prompt
- */
 export async function runCodex(prompt: string, options: CodexOptions = {}): Promise<string> {
   const { timeout = 20 * 60 * 1000, cwd, ...argOptions } = options;
 

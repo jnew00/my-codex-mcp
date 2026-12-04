@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "codex-mcp: MCP tool call to Codex CLI",
+    "output": ".archify/architecture-codex-mcp-overview-20261203-194107/codex-mcp-overview.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "git@github.com:jnew00/my-codex-mcp.git",
+      "link_mode": "local-only",
+      "revision": "af3ac5b411934f6a108e104c67a372f1eeb21941"
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "client", "type": "external", "label": "MCP client", "sublabel": "Claude Code, stdio",
+      "sources": [{ "path": "README.md", "line": 22, "end_line": 25, "label": "claude mcp add" }] },
+    { "id": "server", "type": "backend", "label": "McpServer", "sublabel": "stdio transport",
+      "sources": [{ "path": "src/index.ts", "line": 8, "end_line": 11 }, { "path": "src/index.ts", "line": 113, "end_line": 117, "label": "connect stdio" }] },
+    { "id": "schemas", "type": "security", "label": "Zod input schemas", "sublabel": "safeArg, SHA regex, enums",
+      "sources": [{ "path": "src/index.ts", "line": 13, "end_line": 30 }, { "path": "src/index.ts", "line": 79, "end_line": 80, "label": "base / commit" }] },
+    { "id": "codex_tool", "type": "backend", "label": "codex tool", "sublabel": "buildPrompt",
+      "sources": [{ "path": "src/index.ts", "line": 47, "end_line": 64 }, { "path": "src/codex.ts", "line": 78, "end_line": 96, "label": "buildPrompt" }] },
+    { "id": "review_tool", "type": "backend", "label": "codex_review tool", "sublabel": "target to ReviewTarget",
+      "sources": [{ "path": "src/index.ts", "line": 66, "end_line": 111 }] },
+    { "id": "runner", "type": "backend", "label": "runCodex", "sublabel": "spawn, 20 min timeout",
+      "sources": [{ "path": "src/codex.ts", "line": 152, "end_line": 181 }, { "path": "src/codex.ts", "line": 211, "end_line": 222, "label": "stdin write" }] },
+    { "id": "args", "type": "security", "label": "buildCodexArgs", "sublabel": "read-only, ephemeral",
+      "sources": [{ "path": "src/codex.ts", "line": 117, "end_line": 142 }] },
+    { "id": "parser", "type": "backend", "label": "parseCodexOutput", "sublabel": "JSONL events",
+      "sources": [{ "path": "src/codex.ts", "line": 32, "end_line": 73 }, { "path": "src/codex.ts", "line": 188, "end_line": 209, "label": "on close" }] },
+    { "id": "codex_cli", "type": "external", "label": "Codex CLI", "sublabel": "codex exec [review] --json",
+      "sources": [{ "path": "src/codex.ts", "line": 158, "end_line": 162, "label": "spawn codex" }, { "path": "README.md", "line": 5, "end_line": 10, "label": "install" }] },
+    { "id": "workdir", "type": "database", "label": "Working directory", "sublabel": "cwd arg or server cwd",
+      "sources": [{ "path": "src/index.ts", "line": 27, "end_line": 30 }, { "path": "README.md", "line": 41, "end_line": 41, "label": "read-only access" }] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "MCP server process (Node)", "wraps": ["server", "schemas", "codex_tool", "review_tool", "runner", "args", "parser"] },
+    { "kind": "security-group", "label": "child process: sandbox read-only", "wraps": ["codex_cli"] }
+  ],
+  "connections": [
+    { "id": "call", "from": "client", "to": "server", "label": "tools/call", "variant": "emphasis" },
+    { "id": "validate", "from": "server", "to": "schemas", "label": "validate args", "variant": "security" },
+    { "id": "dispatch-codex", "from": "server", "to": "codex_tool", "label": "codex" },
+    { "id": "dispatch-review", "from": "server", "to": "review_tool", "label": "codex_review" },
+    { "id": "prompt", "from": "codex_tool", "to": "runner", "label": "prompt", "variant": "emphasis" },
+    { "id": "review-target", "from": "review_tool", "to": "runner", "label": "review target" },
+    { "id": "argv", "from": "runner", "to": "args", "label": "build argv" },
+    { "id": "spawn", "from": "runner", "to": "codex_cli", "label": "spawn, prompt on stdin", "variant": "emphasis" },
+    { "id": "read-files", "from": "codex_cli", "to": "workdir", "label": "reads files", "variant": "dashed" },
+    { "id": "parse", "from": "runner", "to": "parser", "label": "stdout on close" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "Trust boundary", "items": [
+      "Tool args come from a model and may be prompt-injected",
+      "argv values pass safeArg or the SHA regex: no leading '-'",
+      "spawn runs without a shell",
+      "read-only sandbox and --ephemeral pinned over ~/.codex/config.toml"
+    ] },
+    { "dot": "amber", "title": "Failure handling", "items": [
+      "Timeout: SIGTERM, then SIGKILL after 5 s",
+      "An 'error' event is transient unless no answer arrives; turn.failed is fatal",
+      "stdin EPIPE is swallowed so the server stays up"
+    ] },
+    { "dot": "slate", "title": "Outside this repo", "items": [
+      "Codex CLI calls OpenAI with the user's own login",
+      "Default model comes from ~/.codex/config.toml"
+    ] }
+  ]
+}

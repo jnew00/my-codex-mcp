@@ -11,7 +11,6 @@ npm install -g @openai/codex
 
 ## Installation
 
-### Option 1: Clone and build
 ```bash
 git clone git@github.com:jnew00/my-codex-mcp.git
 cd my-codex-mcp
@@ -22,18 +21,6 @@ npm run build
 Then register it with Claude Code:
 ```bash
 claude mcp add --scope user codex -- node /path/to/my-codex-mcp/dist/index.js
-```
-
-### Option 2: npx (after publishing to npm)
-```json
-{
-  "mcpServers": {
-    "codex": {
-      "command": "npx",
-      "args": ["codex-mcp"]
-    }
-  }
-}
 ```
 
 ## Tools
@@ -85,3 +72,5 @@ npm test                  # Unit tests
 npm run test:integration  # Integration tests (calls Codex CLI)
 npm run build             # Build TypeScript
 ```
+
+Enable the gitleaks pre-commit hook once per clone: `git config core.hooksPath .githooks`.
