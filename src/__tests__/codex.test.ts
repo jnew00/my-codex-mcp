@@ -2,7 +2,15 @@ import { describe, it, expect } from "vitest";
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { parseCodexOutput, buildPrompt, buildCodexArgs, parseModelCatalog, parseConfiguredModel, runCodex } from "../codex.js";
+import {
+  parseCodexOutput,
+  buildPrompt,
+  buildCodexArgs,
+  parseModelCatalog,
+  parseConfiguredModel,
+  runCodex,
+  formatRunFooter,
+} from "../codex.js";
 
 describe("parseCodexOutput", () => {
   it("should parse successful response", () => {
@@ -129,6 +137,7 @@ More random text
     expect(turnCompleted?.usage?.input_tokens).toBe(500);
     expect(turnCompleted?.usage?.cached_input_tokens).toBe(200);
     expect(turnCompleted?.usage?.output_tokens).toBe(50);
+    expect(result.usage).toEqual({ input_tokens: 500, cached_input_tokens: 200, output_tokens: 50 });
   });
 });
 
@@ -282,5 +291,15 @@ describe("runCodex cancellation", () => {
     } finally {
       process.env.PATH = originalPath;
     }
+  });
+});
+
+describe("formatRunFooter", () => {
+  it("names the model, effort, duration and tokens", () => {
+    const usage = { input_tokens: 31_234, output_tokens: 812 };
+    expect(formatRunFooter({ model: "gpt-6.2-sol", effort: "high", ms: 102_400, usage })).toBe(
+      "[codex: gpt-6.2-sol · effort high · 1m 42s · 31.2k in / 812 out tokens]"
+    );
+    expect(formatRunFooter({ ms: 4_000, usage: null })).toBe("[codex: Codex default model · effort default · 4s]");
   });
 });

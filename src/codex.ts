@@ -22,11 +22,33 @@ export interface CodexEvent {
   };
 }
 
+export type CodexUsage = NonNullable<CodexEvent["usage"]>;
+
 export interface ParsedResponse {
   text: string | null;
   error: string | null;
   threadId: string | null;
+  usage: CodexUsage | null;
   events: CodexEvent[];
+}
+
+export interface CodexResult {
+  text: string;
+  usage: CodexUsage | null;
+}
+
+function formatTokens(n: number): string {
+  return n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
+}
+
+/** The line appended to each result, so the caller sees what ran and what it cost. */
+export function formatRunFooter(run: { model?: string; effort?: string; ms: number; usage: CodexUsage | null }): string {
+  const s = Math.round(run.ms / 1000);
+  const duration = s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  const tokens = run.usage
+    ? ` · ${formatTokens(run.usage.input_tokens)} in / ${formatTokens(run.usage.output_tokens)} out tokens`
+    : "";
+  return `[codex: ${run.model ?? "Codex default model"} · effort ${run.effort ?? "default"} · ${duration}${tokens}]`;
 }
 
 export function parseCodexOutput(stdout: string): ParsedResponse {
@@ -35,6 +57,7 @@ export function parseCodexOutput(stdout: string): ParsedResponse {
   let responseText: string | null = null;
   let errorMessage: string | null = null;
   let threadId: string | null = null;
+  let usage: CodexUsage | null = null;
 
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -44,6 +67,10 @@ export function parseCodexOutput(stdout: string): ParsedResponse {
 
       if (event.type === "thread.started" && event.thread_id) {
         threadId = event.thread_id;
+      }
+
+      if (event.type === "turn.completed" && event.usage) {
+        usage = event.usage;
       }
 
       if (event.type === "item.completed" && event.item?.type === "agent_message") {
@@ -69,7 +96,7 @@ export function parseCodexOutput(stdout: string): ParsedResponse {
     errorMessage = null;
   }
 
-  return { text: responseText, error: errorMessage, threadId, events };
+  return { text: responseText, error: errorMessage, threadId, usage, events };
 }
 
 export function buildPrompt(prompt: string, code?: string, context?: string): string {
@@ -205,7 +232,7 @@ export interface CodexOptions extends CodexArgsOptions {
   signal?: AbortSignal;
 }
 
-export async function runCodex(prompt: string, options: CodexOptions = {}): Promise<string> {
+export async function runCodex(prompt: string, options: CodexOptions = {}): Promise<CodexResult> {
   const { timeout = 20 * 60 * 1000, cwd, signal, ...argOptions } = options;
 
   return new Promise((resolve, reject) => {
@@ -266,7 +293,7 @@ export async function runCodex(prompt: string, options: CodexOptions = {}): Prom
       }
 
       if (parsed.text !== null) {
-        resolve(parsed.text);
+        resolve({ text: parsed.text, usage: parsed.usage });
         return;
       }
 

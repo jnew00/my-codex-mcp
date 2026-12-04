@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   buildPrompt,
   configuredModel,
+  formatRunFooter,
   loadModelCatalog,
   REASONING_EFFORTS,
   runCodex,
@@ -15,7 +16,7 @@ import {
 
 const server = new McpServer({
   name: "codex-mcp",
-  version: "1.2.0",
+  version: "1.3.0",
 });
 
 // Values end up in Codex argv; no leading "-" so they can't be read as flags.
@@ -65,10 +66,12 @@ async function respond(prompt: string, options: CodexOptions) {
     return errorResult(`${info.slug} doesn't support reasoning_effort "${options.reasoningEffort}"; use one of ${info.efforts.join(", ")}`);
   }
 
+  const started = Date.now();
   try {
-    const result = await runCodex(prompt, { ...options, model });
+    const { text, usage } = await runCodex(prompt, { ...options, model });
+    const footer = formatRunFooter({ model, effort: options.reasoningEffort, ms: Date.now() - started, usage });
     return {
-      content: [{ type: "text" as const, text: result }],
+      content: [{ type: "text" as const, text: `${text}\n\n${footer}` }],
     };
   } catch (error) {
     return errorResult(error instanceof Error ? error.message : String(error));

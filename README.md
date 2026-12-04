@@ -27,7 +27,7 @@ claude mcp add --scope user codex -- node /path/to/my-codex-mcp/dist/index.js
 
 Codex runs with `--ephemeral` and a read-only sandbox, whatever `~/.codex/config.toml` says. It can read the repo in its working directory, so it can open files itself; it can't run anything that writes, including most test runners. The sandbox doesn't cover MCP servers or ChatGPT apps, so Codex also runs with `--ignore-user-config` and apps turned off: it can't call your MCP servers, plugins or connectors. The server reads `model` from `config.toml` itself and passes it as the default.
 
-The tools list the models from `codex debug models`, with each model's description and reasoning levels, so the calling agent can pick a model and effort per task. A level the chosen model doesn't support is rejected before Codex starts. Calls time out after 20 minutes, and cancelling a call stops Codex.
+The tools list the models from `codex debug models`, with each model's description and reasoning levels, so the calling agent can pick a model and effort per task. A level the chosen model doesn't support is rejected before Codex starts. Calls time out after 20 minutes, and cancelling a call stops Codex. Each result ends with a line naming the model, effort, duration and token counts, e.g. `[codex: gpt-6.2-sol · effort high · 1m 42s · 31.2k in / 812 out tokens]`.
 
 ### `codex`
 

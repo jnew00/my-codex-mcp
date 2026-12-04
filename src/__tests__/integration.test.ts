@@ -15,7 +15,7 @@ describe("Codex CLI Integration", () => {
     it(
       "should get a response for a simple prompt",
       async () => {
-        const result = await runCodex("What is 2+2? Reply with just the number.");
+        const { text: result } = await runCodex("What is 2+2? Reply with just the number.");
 
         expect(result).toContain("4");
       },
@@ -29,7 +29,7 @@ describe("Codex CLI Integration", () => {
           "What does this function return? Reply with just the value.",
           "function getValue() { return 42; }"
         );
-        const result = await runCodex(prompt);
+        const { text: result } = await runCodex(prompt);
 
         expect(result).toContain("42");
       },
@@ -50,7 +50,7 @@ describe("Codex CLI Integration", () => {
       "should handle multi-line response",
       async () => {
         const prompt = "List the numbers 1, 2, 3 on separate lines. Nothing else.";
-        const result = await runCodex(prompt);
+        const { text: result } = await runCodex(prompt);
 
         expect(result).toMatch(/1/);
         expect(result).toMatch(/2/);
@@ -66,7 +66,7 @@ describe("Codex CLI Integration", () => {
           "Review this code briefly. What could go wrong?",
           "function divide(a, b) { return a / b; }"
         );
-        const result = await runCodex(prompt);
+        const { text: result } = await runCodex(prompt);
 
         // Should get a non-empty response (not testing Codex's reasoning, just CLI interface)
         expect(result.length).toBeGreaterThan(0);
@@ -82,7 +82,7 @@ describe("Codex CLI Integration", () => {
           "fn main() { println!(\"Hello\"); }",
           "This is a systems programming language known for memory safety."
         );
-        const result = await runCodex(prompt);
+        const { text: result } = await runCodex(prompt);
 
         expect(result.toLowerCase()).toContain("rust");
       },
@@ -96,7 +96,7 @@ describe("Codex CLI Integration", () => {
       async () => {
         // This test verifies the CLI still outputs thread.started
         // If this fails, the output format may have changed
-        const result = await runCodex("Say hi");
+        const { text: result } = await runCodex("Say hi");
         expect(result).toBeTruthy();
       },
       TIMEOUT
